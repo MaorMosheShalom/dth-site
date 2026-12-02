@@ -1,0 +1,42 @@
+# The cloud worker (free GitHub Actions). Nightly after the US close, and on demand ("Sync now" on the site).
+# The code and all data are encrypted in this repo's Release "store"; the key is the repo secret DTH_KEY.
+# Logs show counts and status only.
+name: worker
+on:
+  schedule:
+    - cron: "40 22 * * 1-5"     # 22:40 UTC Mon-Fri = after the US close
+  workflow_dispatch: {}
+permissions:
+  contents: write
+  pages: write
+  actions: read
+concurrency:
+  group: worker
+  cancel-in-progress: false
+jobs:
+  work:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: bootstrap (download + unlock the code)
+        env:
+          DTH_KEY: ${{ secrets.DTH_KEY }}
+          WEB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WEB_REPO: ${{ github.repository }}
+        run: |
+          pip install --quiet cryptography
+          curl -sSL -H "Authorization: Bearer $WEB_TOKEN" "https://raw.githubusercontent.com/$WEB_REPO/main/worker/bootstrap.py" -o bootstrap.py
+          python bootstrap.py
+      - name: install
+        run: pip install --quiet -r work/requirements.txt cryptography
+      - name: work
+        env:
+          DTH_KEY: ${{ secrets.DTH_KEY }}
+          WEB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WEB_REPO: ${{ github.repository }}
+          TZ: Asia/Jerusalem
+        working-directory: work
+        run: python scripts/web_publish.py worker

@@ -1,0 +1,21 @@
+[
+ ["use_bias", "Use a daily bias", "bool"],
+ ["bias_method", "Bias method", ["liel_1h4h", "daily_trend", "liel", "none", "structure", "ema", "dealing_range", "composite", "midnight", "london", "london_mid", "gap", "overnight_vote", "ict_prev_day"]],
+ ["counter_bias_min_confidence", "Against the bias only if score >= (101 = never)", "num"],
+ ["smt_confirm_1m", "Then a 1m SMT", "bool"],
+ ["use_smt", "Use SMT", "bool"],
+ ["liel_symbol_mode", "Which market", ["NQ", "lagging", "holder"]],
+ ["use_continuation_model", "Continuation trades", "bool"],
+ ["entry_model", "Entry model", ["ifvg", "choch_fib", "both"]],
+ ["ilan_entry", "Ilan's CHoCH entry (whichever first)", "bool"],
+ ["ilan_only", "Ilan's CHoCH entry only", "bool"],
+ ["ilan_body_min_pct", "Ilan: candle body >= % of stop", "num"],
+ ["ilan_score_min", "Ilan: checklist >= %", "num"],
+ ["choch_confirm", "CHoCH confirmation", ["close_out", "touch_extreme", "cisd", "ifvg1m", "mini_choch", "rejection", "limit"]],
+ ["use_be", "Break-even", "bool"],
+ ["be_mode", "Break-even rule", ["liel", "structure", "origin", "prior_swing", "prior_swing_cap", "half_tp", "R1", "R1_5", "none"]],
+ ["r_multiple", "Target (R)", "num"],
+ ["exit_mode", "At the target", ["fixed", "trail_strong", "trail_always"]],
+ ["trail_body_pct", "Trail: strong candle body >= %", "num"],
+ ["daily_trend_days", "Daily trend: days in the average", "num"]
+]
