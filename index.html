@@ -12,12 +12,10 @@
   <form id="loginForm" class="card login-card" autocomplete="on">
     <h1>Trading Results</h1>
     <p class="mute">Private. Enter the password.</p>
-    <div class="row" style="flex-wrap:nowrap"><input type="password" id="pw" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Password" required>
-      <button class="btn ghost small" type="button" id="eye" title="Show / hide the password" aria-label="Show or hide the password">&#128065;</button></div>
+    <input type="password" id="pw" autocomplete="current-password" placeholder="Password" required>
     <label class="row small"><input type="checkbox" id="remember" checked> Remember me on this device</label>
     <button class="btn" type="submit">Enter</button>
     <p id="loginMsg" class="small bad"></p>
-    <p id="pwChanged" class="small mute"></p>
   </form>
 </div>
 <div id="app" hidden>

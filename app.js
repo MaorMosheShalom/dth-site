@@ -40,20 +40,11 @@ async function load(path) {
   cache[path] = p;
   try {return await p} catch (e) {delete cache[path]; throw e}
 }
-async function keyfile() {                         // always the newest lock (?t= skips GitHub's 10-minute cache)
-  const r = await fetch('key.json?t=' + Date.now(), {cache: 'no-store'});
-  if (!r.ok) throw new Error('could not load the password lock (key.json): ' + r.status);
-  return r.json();
-}
 async function login(pw, remember) {
-  const kf = await keyfile();
-  let raw;
-  try {raw = await C.unlock(pw, kf)}
-  catch (e) {
-    if (e && e.name === 'OperationError') {const w = new Error('wrong password'); w.wrong = true; throw w}
-    throw e;                                         // anything else is a real problem, shown as it is
-  }
-  try {(remember ? localStorage : sessionStorage).setItem('dth_key', C.b64e(raw))} catch (e) {/* private mode: this visit only */}
+  const kf = await (await fetch('key.json', {cache: 'no-store'})).json();
+  const raw = await C.unlock(pw, kf);
+  const b = C.b64e(raw);
+  (remember ? localStorage : sessionStorage).setItem('dth_key', b);
   return raw;
 }
 function savedKey() {try {return localStorage.getItem('dth_key') || sessionStorage.getItem('dth_key')} catch (e) {return null}}
@@ -459,20 +450,11 @@ async function start(raw) {
   await inbox(); flushPending(); syncStatus();
   window.addEventListener('hashchange', route); route();
 }
-const browser = () => (navigator.userAgent.match(/(Edg|EdgA|CriOS|FxiOS|SamsungBrowser|Chrome|Firefox|Version)\/[\d.]+/) || [''])[0] +
-  (/iPhone|iPad/.test(navigator.userAgent) ? ' iOS' : /Android/.test(navigator.userAgent) ? ' Android' : '');
 $('#loginForm').onsubmit = async e => {
-  e.preventDefault(); const msg = $('#loginMsg'); msg.textContent = 'checking…';
-  let raw;
-  try {raw = await login($('#pw').value, $('#remember').checked)}
-  catch (err) {msg.textContent = err.wrong ? 'Wrong password (the lock does not open with what was typed - tap the eye to see it).'
-      : `Could not log in: ${err.name || ''} ${err.message || err} (${browser()})`; return}
-  try {await start(raw)}
-  catch (err) {msg.textContent = `Password OK, but loading the data failed: ${err.name || ''} ${err.message || err} (${browser()})`}
+  e.preventDefault(); $('#loginMsg').textContent = 'checking…';
+  try {await start(await login($('#pw').value, $('#remember').checked))}
+  catch (err) {$('#loginMsg').textContent = /decrypt|OperationError|operation/i.test(String(err && (err.name + err.message))) ? 'Wrong password.' : String(err.message || err)}
 };
-$('#eye').onclick = () => {const p = $('#pw'); p.type = p.type === 'password' ? 'text' : 'password'};
-keyfile().then(kf => {if (kf.changed) $('#pwChanged').textContent = 'Password last changed: ' +
-  new Date(kf.changed).toLocaleString('en-GB', {dateStyle: 'medium', timeStyle: 'short'})}).catch(() => {});
 const k = savedKey();
 if (k) start(C.b64d(k)).catch(e => {store.del('dth_key'); $('#loginMsg').textContent = 'Please log in again (' + (e && e.message || e) + ')'});
 })();
