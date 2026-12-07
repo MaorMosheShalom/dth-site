@@ -129,10 +129,18 @@ async function month(ym) {
   try {return await load(`data/m/${ym}.enc`)} catch (e) {return null}
 }
 const ymOf = t => new Date(t * 1000).toLocaleDateString('en-CA', {timeZone: 'America/New_York'}).slice(0, 7);
+function monthsBetween(t0, t1) {                     // every YYYY-MM (New York) from t0 to t1
+  const a = ymOf(t0), b = ymOf(t1), out = [];
+  let [y, m] = a.split('-').map(Number);
+  for (let k = 0; k < 240; k++) {
+    const ym = `${y}-${String(m).padStart(2, '0')}`; out.push(ym);
+    if (ym >= b) break; m++; if (m > 12) {m = 1; y++}
+  }
+  return out;
+}
 async function bars(sym, t0, t1, tf) {
-  const yms = new Set([ymOf(t0), ymOf(t1)]);
   const out = [];
-  for (const ym of [...yms].sort()) {
+  for (const ym of monthsBetween(t0, t1)) {
     const m = await month(ym); if (!m || !m[sym]) continue;
     const s = m[sym];
     for (let i = 0; i < s.t.length; i++) if (s.t[i] >= t0 && s.t[i] < t1)
@@ -146,6 +154,14 @@ async function bars(sym, t0, t1, tf) {
     else agg.push({time: k, open: b.open, high: b.high, low: b.low, close: b.close});
   }
   return agg;
+}
+/* history per timeframe: days loaded before the SMT at first (more loads when you drag to the left edge) */
+const HIST = {1: 2, 2: 3, 3: 5, 5: 7, 15: 20, 60: 60};
+const nyMin = t => {const p = new Date(t * 1000).toLocaleTimeString('en-GB', {timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hour12: false}).split(':');
+  return (+p[0] % 24) * 60 + +p[1]};
+function sessionEnd(t) {                             // 17:00 New York of the trading day that holds t
+  const m = nyMin(t);
+  return t + ((m < 1020 ? 1020 : 1440 + 1020) - m) * 60 - (t % 60);
 }
 
 /* ------------------------------------------------------------------ shapes on the chart (from the hub) */
@@ -192,13 +208,15 @@ const LAYERS = [['bias', 'Bias'], ['aoi', 'Area of interest'], ['smt15', '15m SM
   ['gaps', 'Gaps'], ['ifvg', 'IFVG'], ['choch', 'CHoCH'], ['fib', 'Fib'], ['trade', 'Entry / stop / TP'], ['labels', 'Labels']];
 async function tradeChart(host, trade, tf) {
   tf = tf || store.get('dth_tf', 1);
-  const t0 = Date.parse(trade.smt_time || trade.entry_time) / 1000 - 90 * 60 - (tf >= 15 ? 2 * 86400 : 0);
-  const t1 = Date.parse(trade.exit_time || trade.entry_time) / 1000 + 20 * 60;
+  const step = tf * 60, chunk = (HIST[tf] || 2) * 86400;
+  const t0 = Math.floor((Date.parse(trade.smt_time || trade.entry_time) / 1000 - chunk) / step) * step;
+  const t1 = Math.ceil(sessionEnd(Date.parse(trade.exit_time || trade.entry_time) / 1000) / step) * step;
+  const tExit = Date.parse(trade.exit_time || trade.entry_time) / 1000 + 20 * 60;
   const other = trade.symbol === 'NQ' ? 'ES' : 'NQ';
   const L = Object.assign(Object.fromEntries(LAYERS.map(l => [l[0], true])), store.get('dth_layers', {}));
   host.innerHTML = `<div class="row small"><label>Timeframe <select class="tf" style="width:auto">${[1, 2, 3, 5, 15, 60].map(t =>
       `<option value="${t}" ${t == tf ? 'selected' : ''}>${t < 60 ? t + 'm' : '1H'}</option>`).join('')}</select></label>
-      <span class="mute">drag = move · Shift+drag = zoom · double-click = reset</span></div>
+      <span class="mute">drag = move (drag right for older candles) · Shift+drag = zoom · double-click = back to the trade</span></div>
     <div class="layers">${LAYERS.map(l => `<label><input type="checkbox" data-l="${l[0]}" ${L[l[0]] ? 'checked' : ''}> ${l[1]}</label>`).join('')}</div>
     <div class="chartbox c1" style="height:340px"><div class="zoombox"></div></div>
     <div class="small mute" style="margin-top:4px">${other} (the other index)</div>
@@ -212,8 +230,31 @@ async function tradeChart(host, trade, tf) {
     try {const tr = c.chart.timeScale().getVisibleRange(); if (tr) charts[1 - i].chart.timeScale().setVisibleRange(tr)} catch (e) {}
     lock = false;
   }));
-  const home = () => {try {charts[0].chart.timeScale().setVisibleRange({from: Date.parse(trade.smt_time || trade.entry_time) / 1000 - 45 * 60, to: t1})} catch (e) {charts[0].chart.timeScale().fitContent()}};
+  // opening view: the trade, with at least ~80 candles of the chosen timeframe before the exit
+  const tSmt = Date.parse(trade.smt_time || trade.entry_time) / 1000, tOut = Date.parse(trade.exit_time || trade.entry_time) / 1000;
+  const home = () => {try {charts[0].chart.timeScale().setVisibleRange({from: Math.min(tSmt - 45 * 60, tOut - 80 * step),
+    to: Math.max(tExit, tOut + 6 * step)})} catch (e) {charts[0].chart.timeScale().fitContent()}};
   home();
+  // older candles: when the view comes near the left edge, load the chunk before it (both indexes), keep the view still
+  let start = t0, busy = false, empty = 0;
+  charts[0].chart.timeScale().subscribeVisibleLogicalRangeChange(async rg => {
+    if (!rg || busy || empty >= 12 || rg.from > 30) return;
+    busy = true;
+    try {
+      const from = start - chunk;
+      const [na, nb] = await Promise.all([bars(trade.symbol, from, start, tf), bars(other, from, start, tf)]);
+      start = from;
+      if (!na.length) {empty++; return}
+      empty = 0; lock = true;
+      [[charts[0], na], [charts[1], nb]].forEach(([c, add]) => {
+        if (!add.length) return;
+        const r = c.chart.timeScale().getVisibleLogicalRange();
+        c.candles = add.concat(c.candles); c.series.setData(c.candles); c.shapes.times = c.candles.map(x => x.time);
+        if (r) c.chart.timeScale().setVisibleLogicalRange({from: r.from + add.length, to: r.to + add.length});
+      });
+      lock = false; draw();
+    } catch (e) {lock = false} finally {busy = false}
+  });
   const draw = () => {
     const LL = Object.assign(Object.fromEntries(LAYERS.map(l => [l[0], true])), store.get('dth_layers', {}));
     for (const c of charts) {
@@ -230,6 +271,7 @@ async function tradeChart(host, trade, tf) {
   $$('input[data-l]', host).forEach(cb => cb.onchange = () => {const s = store.get('dth_layers', {}); s[cb.dataset.l] = cb.checked; store.set('dth_layers', s); draw()});
   $('.tf', host).onchange = e => {store.set('dth_tf', +e.target.value); tradeChart(host, trade, +e.target.value)};
   charts.forEach(c => c.node.addEventListener('dblclick', home));
+  window.dispatchEvent(new CustomEvent('dth-chart', {detail: charts}));   // lets a local test move the chart
 
   function make(node, candles, sym) {
     const chart = LightweightCharts.createChart(node, {autoSize: true,
@@ -237,7 +279,7 @@ async function tradeChart(host, trade, tf) {
       grid: {vertLines: {color: css('--line')}, horzLines: {color: css('--line')}}, rightPriceScale: {borderColor: css('--line')},
       handleScroll: {mouseWheel: false, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false},
       handleScale: {mouseWheel: false, pinch: true, axisPressedMouseMove: false, axisDoubleClickReset: true},
-      localization: {timeFormatter: t => NYT(t) + ' NY', priceFormatter: p => p.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})},
+      localization: {timeFormatter: t => new Date(t * 1000).toLocaleDateString('en-GB', {timeZone: 'America/New_York', weekday: 'short', day: '2-digit', month: 'short'}) + ' ' + NYT(t) + ' NY', priceFormatter: p => p.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})},
       timeScale: {timeVisible: true, secondsVisible: false, borderColor: css('--line'),
         tickMarkFormatter: (t, type) => type < 3 ? new Date(t * 1000).toLocaleDateString('en-GB', {timeZone: 'America/New_York', day: '2-digit', month: 'short'}) : NYT(t)}});
     const series = chart.addCandlestickSeries({upColor: '#16a34a', downColor: '#dc2626', borderVisible: false, wickUpColor: '#16a34a', wickDownColor: '#dc2626'});
