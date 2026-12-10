@@ -327,12 +327,40 @@ function reviewsFor(sref) {return (REVIEWS || []).filter(r => r.ref === sref).co
 let REVIEWS = null;
 const sref = (sid, vkey, row) => `${sid}@${vkey}#${row}`;
 
+/* Day by day (2026-12-10, user: "see if the strategies would take any trade for the day - if the other PC downloaded
+   more than 1 day, show all the days it fetched"): every trading day in the data, newest first, with the data check of
+   that day and, per strategy (newest version), its trades / no trade / not run yet. */
+let DAYS_ALL = false;
+function dayCell(d, sym) {
+  const x = d[sym]; if (!x) return `<span class="pill L">${sym}: no data</span>`;
+  const ok = x.rth_missing <= 5 && x.vol_pct >= 95;
+  return `<span class="pill ${ok ? 'W' : 'L'}" title="1-minute bars that day / with a volume / 09:30-16:00 minutes missing">${sym} ${x.bars} bars · volume ${x.vol_pct}% · ${x.rth_missing ? x.rth_missing + ' min missing' : 'no gaps'}${x.early_close ? ' · early close (holiday)' : x.closed ? '' : ' · not closed yet'}</span>`;
+}
+function daysHtml(loaded) {
+  const days = (INDEX.days || []).slice().reverse(), show = DAYS_ALL ? days : days.slice(0, 7), dl = INDEX.download || {};
+  const head = dl.run ? `<p class="small">Last download: <b>${esc(String(dl.run).slice(0, 16).replace('T', ' '))} UTC</b>${dl.machine ? ' on ' + esc(dl.machine) : ''} · ${esc(dl.markets_ok)} markets OK${(dl.failures || []).length ? ` · <span class="pill L">${dl.failures.length} failed</span>` : ''}${(dl.warnings || []).length ? ` · <span class="pill L">${dl.warnings.length} warnings</span>` : ''}</p>${(dl.failures || []).concat(dl.warnings || []).map(f => `<p class="small mute">${esc(f)}</p>`).join('')}` : '';
+  const rows = show.map(d => {
+    const per = loaded.map(({s, v, vf}) => {
+      const ts = vf.trades.filter(t => t.date === d.date);
+      const cell = d.date > v.to ? '<span class="mute">not run yet</span>' : d.date < v.from ? '<span class="mute">-</span>'
+        : ts.length ? ts.map(t => `<a href="#/t/${v.key}/${t.row}">${hm(t.entry_time)} ${esc(t.symbol)} ${side(t.direction)} <span class="pill ${rcls(t.R)}">${rtxt(t.R)}</span></a>`).join('<br>')
+        : '<span class="mute">no trade</span>';
+      return `<tr><td>${esc(s.title)} <span class="mute small">v${v.version}</span></td><td>${cell}</td></tr>`;
+    }).join('');
+    const wd = new Date(d.date + 'T12:00:00Z').toLocaleDateString('en-GB', {weekday: 'short', timeZone: 'UTC'});
+    return `<div class="card"><h2>${wd} ${esc(d.date)}</h2><p class="row small">${dayCell(d, 'ES')} ${dayCell(d, 'NQ')}</p><div class="scroll"><table class="t">${per}</table></div></div>`;
+  }).join('');
+  const more = days.length > show.length ? `<button class="btn ghost small" id="moredays">Show all ${days.length} days</button>` : '';
+  return `<div class="card"><h2>Day by day</h2><p class="small mute">Every day in the data, newest first: did each strategy take a trade? Green data = 1-minute bars with volume and no gaps in 09:30-16:00 New York.</p>${head}</div>${rows}${more}`;
+}
+
 async function pageNew() {
   navOn('new');
-  const blocks = [];
+  const blocks = [], loaded = [];
   for (const s of INDEX.strategies) {
     const v = s.versions[s.versions.length - 1]; if (!v) continue;
     let vf; try {vf = await load(`data/v/${v.key}.enc`)} catch (e) {continue}
+    loaded.push({s, v, vf});
     const last = vf.trades.slice(-8).reverse();
     blocks.push(`<div class="card"><h2>${esc(s.title)} <span class="pill">v${v.version}</span></h2><p class="small mute">${esc(v.label)} · data to ${esc(v.to)}</p>
       <div class="scroll"><table class="t"><tr><th>date</th><th>time</th><th></th><th>entry</th><th>result</th><th>you</th></tr>${last.map(t => {
@@ -342,7 +370,8 @@ async function pageNew() {
           <td>${ans ? esc(ans.take) : '<span class="mute">not answered</span>'}${rv.some(r => r.alt_ref) ? ' <span class="pill rev">REVIEWED</span>' : ''}</td></tr>`}).join('')}</table></div>
       <div class="row" style="margin-top:8px"><a class="btn ghost small" href="#/v/${v.key}">All trades of this version</a><a class="btn ghost small" href="#/s/${s.id}">All versions</a></div></div>`);
   }
-  view().innerHTML = `<div class="card"><h2>New days</h2><p class="small mute">The newest trades of each strategy's newest version. Open one to see the chart and answer "would Ilan take it?".</p></div>` + blocks.join('');
+  view().innerHTML = daysHtml(loaded) + `<div class="card"><h2>Newest trades</h2><p class="small mute">The newest trades of each strategy's newest version. Open one to see the chart and answer "would Ilan take it?".</p></div>` + blocks.join('');
+  const mb = $('#moredays'); if (mb) mb.onclick = () => {DAYS_ALL = true; pageNew()};
   bindGo();
 }
 function yearsBars(py) {
